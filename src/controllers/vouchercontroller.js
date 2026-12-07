@@ -1,66 +1,149 @@
 const voucherModel = require("../models/vouchermodel");
 
-// Validasi angka positif
 const isPositiveNumber = (value) =>
     Number.isFinite(Number(value)) && Number(value) > 0;
 
-// Validasi angka tidak negatif
 const isNonNegativeNumber = (value) =>
     Number.isFinite(Number(value)) && Number(value) >= 0;
 
-// Validasi ID
 const isValidId = (id) =>
     Number.isInteger(Number(id)) && Number(id) > 0;
 
-// Membuat kode voucher otomatis berdasarkan nama dan kategori voucher
-const generateVoucherCode = ({
-    namaVoucher,
-    jenisBonus,
-    nilaiBonus,
-    namaKategori
-}) => {
-    const nama = namaVoucher.trim().toLowerCase();
+const isValidOptionalInteger = (value) =>
+    value === undefined ||
+    value === null ||
+    (Number.isInteger(Number(value)) && Number(value) > 0);
 
-    if (nama === "logam akhir tahun") {
-        return "VC-LOGAMDES";
+const handleVoucherError = (res, error, action) => {
+    if (error.code === "23505") {
+        return res.status(409).json({
+            success: false,
+            message: "Kode voucher sudah digunakan."
+        });
     }
 
-    if (nama === "setoran pertama") {
-        return "VC-PERTAMA";
+    if (error.code === "23503") {
+        return res.status(400).json({
+            success: false,
+            message: "Data kategori, cabang, akun, voucher, atau nasabah tidak ditemukan."
+        });
     }
 
-    if (nama === "target 20 kg sebulan") {
-        return "VC-TARGET20";
+    if (error.code === "23514" || error.code === "22P02") {
+        return res.status(400).json({
+            success: false,
+            message: "Data voucher tidak sesuai dengan ketentuan database."
+        });
     }
 
-    if (jenisBonus === "persentase" && namaKategori) {
-        const kategori = namaKategori
-            .normalize("NFD")
-            .replace(/[\u0300-\u036f]/g, "")
-            .replace(/[^a-zA-Z0-9]/g, "")
-            .toUpperCase();
+    console.error(`${action} Error:`, error.message);
 
-        const persentase = Number(nilaiBonus)
-            .toString()
-            .replace(/\./g, "");
+    return res.status(500).json({
+        success: false,
+        message: `Gagal ${action.toLowerCase()}.`
+    });
+};
 
-        return `VC-${kategori}${persentase}`;
+const validateVoucherData = (data, isUpdate = false) => {
+    const {
+        kode_voucher,
+        nama_voucher,
+        jenis_bonus,
+        nilai_bonus,
+        maksimal_bonus,
+        minimal_berat,
+        cara_dapat,
+        batas_pemakaian_per_nasabah,
+        kuota_total,
+        anggaran_bonus,
+        tanggal_mulai,
+        tanggal_selesai,
+        status_aktif
+    } = data;
+
+    if (
+        !kode_voucher ||
+        !nama_voucher ||
+        !jenis_bonus ||
+        nilai_bonus === undefined ||
+        !cara_dapat
+    ) {
+        return "Kode, nama, jenis bonus, nilai bonus, dan cara mendapatkan voucher wajib diisi.";
     }
 
-    const kodeNama = namaVoucher
-        .replace(/^bonus\s+/i, "")
-        .normalize("NFD")
-        .replace(/[\u0300-\u036f]/g, "")
-        .replace(/[^a-zA-Z0-9]/g, "")
-        .toUpperCase();
+    if (!isPositiveNumber(nilai_bonus)) {
+        return "Nilai bonus harus lebih besar dari 0.";
+    }
 
-    return `VC-${kodeNama}`;
+    if (
+        jenis_bonus === "persentase" &&
+        Number(nilai_bonus) > 100
+    ) {
+        return "Bonus persentase tidak boleh lebih dari 100%.";
+    }
+
+    if (!["persentase", "nominal_tetap"].includes(jenis_bonus)) {
+        return "Jenis bonus tidak valid.";
+    }
+
+    if (!["klaim", "otomatis"].includes(cara_dapat)) {
+        return "Cara mendapatkan voucher tidak valid.";
+    }
+
+    if (
+        maksimal_bonus !== undefined &&
+        maksimal_bonus !== null &&
+        !isPositiveNumber(maksimal_bonus)
+    ) {
+        return "Maksimal bonus harus lebih besar dari 0.";
+    }
+
+    if (
+        minimal_berat !== undefined &&
+        minimal_berat !== null &&
+        !isNonNegativeNumber(minimal_berat)
+    ) {
+        return "Minimal berat tidak boleh negatif.";
+    }
+
+    if (!isValidOptionalInteger(batas_pemakaian_per_nasabah)) {
+        return "Batas pemakaian per nasabah harus berupa bilangan bulat positif.";
+    }
+
+    if (!isValidOptionalInteger(kuota_total)) {
+        return "Kuota total harus berupa bilangan bulat positif.";
+    }
+
+    if (
+        anggaran_bonus !== undefined &&
+        anggaran_bonus !== null &&
+        !isPositiveNumber(anggaran_bonus)
+    ) {
+        return "Anggaran bonus harus lebih besar dari 0.";
+    }
+
+    if (
+        tanggal_mulai &&
+        tanggal_selesai &&
+        new Date(tanggal_selesai) < new Date(tanggal_mulai)
+    ) {
+        return "Tanggal selesai tidak boleh lebih awal dari tanggal mulai.";
+    }
+
+    if (isUpdate && typeof status_aktif !== "boolean") {
+        return "Status aktif voucher harus berupa true atau false.";
+    }
+
+    return null;
 };
 
 // GET: Mengambil seluruh data voucher
 const getAllVoucher = async (req, res) => {
     try {
-        if (req.user.role === "pengurus" && !req.user.cabang_id) {
+        if (
+            req.user.role === "pengurus" &&
+            !req.user.cabang_id
+        ) {
             return res.status(400).json({
                 success: false,
                 message: "ID cabang tidak ditemukan pada akun pengurus."
@@ -100,7 +183,10 @@ const getVoucherById = async (req, res) => {
             });
         }
 
-        if (req.user.role === "pengurus" && !req.user.cabang_id) {
+        if (
+            req.user.role === "pengurus" &&
+            !req.user.cabang_id
+        ) {
             return res.status(400).json({
                 success: false,
                 message: "ID cabang tidak ditemukan pada akun pengurus."
@@ -137,175 +223,37 @@ const getVoucherById = async (req, res) => {
 
 // POST: Membuat voucher baru
 const createVoucher = async (req, res) => {
-    const {
-        nama_voucher,
-        deskripsi,
-        jenis_bonus,
-        nilai_bonus,
-        maksimal_bonus,
-        kategori_id,
-        minimal_berat,
-        cara_dapat,
-        batas_pemakaian_per_nasabah,
-        kuota_total,
-        anggaran_bonus,
-        cabang_id,
-        tanggal_mulai,
-        tanggal_selesai
-    } = req.body;
+    const data = req.body;
+    const validationError = validateVoucherData(data);
 
-    if (
-        !nama_voucher ||
-        !jenis_bonus ||
-        nilai_bonus === undefined ||
-        !cara_dapat
-    ) {
+    if (validationError) {
         return res.status(400).json({
             success: false,
-            message: "Nama, jenis bonus, nilai bonus, dan cara mendapatkan voucher wajib diisi."
-        });
-    }
-
-    if (!isPositiveNumber(nilai_bonus)) {
-        return res.status(400).json({
-            success: false,
-            message: "Nilai bonus harus lebih besar dari 0."
-        });
-    }
-
-    if (
-        jenis_bonus === "persentase" &&
-        Number(nilai_bonus) > 100
-    ) {
-        return res.status(400).json({
-            success: false,
-            message: "Bonus persentase tidak boleh lebih dari 100%."
-        });
-    }
-
-    if (!["persentase", "nominal_tetap"].includes(jenis_bonus)) {
-        return res.status(400).json({
-            success: false,
-            message: "Jenis bonus tidak valid."
-        });
-    }
-
-    if (!["klaim", "otomatis"].includes(cara_dapat)) {
-        return res.status(400).json({
-            success: false,
-            message: "Cara mendapatkan voucher tidak valid."
-        });
-    }
-
-    if (
-        maksimal_bonus !== undefined &&
-        maksimal_bonus !== null &&
-        !isPositiveNumber(maksimal_bonus)
-    ) {
-        return res.status(400).json({
-            success: false,
-            message: "Maksimal bonus harus lebih besar dari 0."
-        });
-    }
-
-    if (
-        minimal_berat !== undefined &&
-        minimal_berat !== null &&
-        !isNonNegativeNumber(minimal_berat)
-    ) {
-        return res.status(400).json({
-            success: false,
-            message: "Minimal berat tidak boleh negatif."
-        });
-    }
-
-    if (
-        batas_pemakaian_per_nasabah !== undefined &&
-        batas_pemakaian_per_nasabah !== null &&
-        (
-            !Number.isInteger(Number(batas_pemakaian_per_nasabah)) ||
-            Number(batas_pemakaian_per_nasabah) <= 0
-        )
-    ) {
-        return res.status(400).json({
-            success: false,
-            message: "Batas pemakaian per nasabah harus berupa bilangan bulat positif."
-        });
-    }
-
-    if (
-        kuota_total !== undefined &&
-        kuota_total !== null &&
-        (
-            !Number.isInteger(Number(kuota_total)) ||
-            Number(kuota_total) <= 0
-        )
-    ) {
-        return res.status(400).json({
-            success: false,
-            message: "Kuota total harus berupa bilangan bulat positif."
-        });
-    }
-
-    if (
-        anggaran_bonus !== undefined &&
-        anggaran_bonus !== null &&
-        !isPositiveNumber(anggaran_bonus)
-    ) {
-        return res.status(400).json({
-            success: false,
-            message: "Anggaran bonus harus lebih besar dari 0."
-        });
-    }
-
-    if (
-        tanggal_mulai &&
-        tanggal_selesai &&
-        new Date(tanggal_selesai) < new Date(tanggal_mulai)
-    ) {
-        return res.status(400).json({
-            success: false,
-            message: "Tanggal selesai tidak boleh lebih awal dari tanggal mulai."
+            message: validationError
         });
     }
 
     try {
-        const kategori = kategori_id
-            ? await voucherModel.getKategoriName(kategori_id)
-            : null;
-
-        if (kategori_id && !kategori) {
-            return res.status(400).json({
-                success: false,
-                message: "Kategori sampah tidak ditemukan."
-            });
-        }
-
-        const kodeVoucher = generateVoucherCode({
-            namaVoucher: nama_voucher,
-            jenisBonus: jenis_bonus,
-            nilaiBonus: nilai_bonus,
-            namaKategori: kategori
-        });
-
-        const result = await voucherModel.createVoucher([
-            kodeVoucher,
-            nama_voucher.trim(),
-            deskripsi || null,
-            jenis_bonus,
-            nilai_bonus,
-            maksimal_bonus ?? null,
-            kategori_id ?? null,
-            minimal_berat ?? null,
-            cara_dapat,
-            batas_pemakaian_per_nasabah ?? null,
-            kuota_total ?? null,
-            anggaran_bonus ?? null,
-            cabang_id ?? null,
-            tanggal_mulai || null,
-            tanggal_selesai || null,
+        const values = [
+            data.kode_voucher.trim(),
+            data.nama_voucher.trim(),
+            data.deskripsi || null,
+            data.jenis_bonus,
+            data.nilai_bonus,
+            data.maksimal_bonus ?? null,
+            data.kategori_id ?? null,
+            data.minimal_berat ?? null,
+            data.cara_dapat,
+            data.batas_pemakaian_per_nasabah ?? null,
+            data.kuota_total ?? null,
+            data.anggaran_bonus ?? null,
+            data.cabang_id ?? null,
+            data.tanggal_mulai || null,
+            data.tanggal_selesai || null,
             req.user.id_user
-        ]);
+        ];
+
+        const result = await voucherModel.createVoucher(values);
 
         return res.status(201).json({
             success: true,
@@ -313,57 +261,14 @@ const createVoucher = async (req, res) => {
             data: result.rows[0]
         });
     } catch (error) {
-        if (error.code === "23505") {
-            return res.status(409).json({
-                success: false,
-                message: "Kode voucher sudah digunakan."
-            });
-        }
-
-        if (error.code === "23503") {
-            return res.status(400).json({
-                success: false,
-                message: "Kategori, cabang, atau akun pembuat voucher tidak ditemukan."
-            });
-        }
-
-        if (error.code === "23514" || error.code === "22P02") {
-            return res.status(400).json({
-                success: false,
-                message: "Data voucher tidak sesuai dengan ketentuan database."
-            });
-        }
-
-        console.error("Create Voucher Error:", error.message);
-
-        return res.status(500).json({
-            success: false,
-            message: "Gagal menambahkan voucher."
-        });
+        return handleVoucherError(res, error, "Menambahkan voucher");
     }
 };
 
 // PUT: Memperbarui voucher
 const updateVoucher = async (req, res) => {
     const { id } = req.params;
-
-    const {
-        nama_voucher,
-        deskripsi,
-        jenis_bonus,
-        nilai_bonus,
-        maksimal_bonus,
-        kategori_id,
-        minimal_berat,
-        cara_dapat,
-        batas_pemakaian_per_nasabah,
-        kuota_total,
-        anggaran_bonus,
-        cabang_id,
-        tanggal_mulai,
-        tanggal_selesai,
-        status_aktif
-    } = req.body;
+    const data = req.body;
 
     if (!isValidId(id)) {
         return res.status(400).json({
@@ -372,166 +277,37 @@ const updateVoucher = async (req, res) => {
         });
     }
 
-    if (
-        !nama_voucher ||
-        !jenis_bonus ||
-        nilai_bonus === undefined ||
-        !cara_dapat
-    ) {
-        return res.status(400).json({
-            success: false,
-            message: "Nama, jenis bonus, nilai bonus, dan cara mendapatkan voucher wajib diisi."
-        });
-    }
+    const validationError = validateVoucherData(data, true);
 
-    if (!isPositiveNumber(nilai_bonus)) {
+    if (validationError) {
         return res.status(400).json({
             success: false,
-            message: "Nilai bonus harus lebih besar dari 0."
-        });
-    }
-
-    if (
-        jenis_bonus === "persentase" &&
-        Number(nilai_bonus) > 100
-    ) {
-        return res.status(400).json({
-            success: false,
-            message: "Bonus persentase tidak boleh lebih dari 100%."
-        });
-    }
-
-    if (!["persentase", "nominal_tetap"].includes(jenis_bonus)) {
-        return res.status(400).json({
-            success: false,
-            message: "Jenis bonus tidak valid."
-        });
-    }
-
-    if (!["klaim", "otomatis"].includes(cara_dapat)) {
-        return res.status(400).json({
-            success: false,
-            message: "Cara mendapatkan voucher tidak valid."
-        });
-    }
-
-    if (
-        maksimal_bonus !== undefined &&
-        maksimal_bonus !== null &&
-        !isPositiveNumber(maksimal_bonus)
-    ) {
-        return res.status(400).json({
-            success: false,
-            message: "Maksimal bonus harus lebih besar dari 0."
-        });
-    }
-
-    if (
-        minimal_berat !== undefined &&
-        minimal_berat !== null &&
-        !isNonNegativeNumber(minimal_berat)
-    ) {
-        return res.status(400).json({
-            success: false,
-            message: "Minimal berat tidak boleh negatif."
-        });
-    }
-
-    if (
-        batas_pemakaian_per_nasabah !== undefined &&
-        batas_pemakaian_per_nasabah !== null &&
-        (
-            !Number.isInteger(Number(batas_pemakaian_per_nasabah)) ||
-            Number(batas_pemakaian_per_nasabah) <= 0
-        )
-    ) {
-        return res.status(400).json({
-            success: false,
-            message: "Batas pemakaian per nasabah harus berupa bilangan bulat positif."
-        });
-    }
-
-    if (
-        kuota_total !== undefined &&
-        kuota_total !== null &&
-        (
-            !Number.isInteger(Number(kuota_total)) ||
-            Number(kuota_total) <= 0
-        )
-    ) {
-        return res.status(400).json({
-            success: false,
-            message: "Kuota total harus berupa bilangan bulat positif."
-        });
-    }
-
-    if (
-        anggaran_bonus !== undefined &&
-        anggaran_bonus !== null &&
-        !isPositiveNumber(anggaran_bonus)
-    ) {
-        return res.status(400).json({
-            success: false,
-            message: "Anggaran bonus harus lebih besar dari 0."
-        });
-    }
-
-    if (
-        tanggal_mulai &&
-        tanggal_selesai &&
-        new Date(tanggal_selesai) < new Date(tanggal_mulai)
-    ) {
-        return res.status(400).json({
-            success: false,
-            message: "Tanggal selesai tidak boleh lebih awal dari tanggal mulai."
-        });
-    }
-
-    if (typeof status_aktif !== "boolean") {
-        return res.status(400).json({
-            success: false,
-            message: "Status aktif voucher harus berupa true atau false."
+            message: validationError
         });
     }
 
     try {
-        const kategori = kategori_id
-            ? await voucherModel.getKategoriName(kategori_id)
-            : null;
-
-        if (kategori_id && !kategori) {
-            return res.status(400).json({
-                success: false,
-                message: "Kategori sampah tidak ditemukan."
-            });
-        }
-
-        const kodeVoucher = generateVoucherCode({
-            namaVoucher: nama_voucher,
-            jenisBonus: jenis_bonus,
-            nilaiBonus: nilai_bonus,
-            namaKategori: kategori
-        });
-
-        const result = await voucherModel.updateVoucher([
-            kodeVoucher,
-            nama_voucher.trim(),
-            deskripsi || null,
-            jenis_bonus,
-            nilai_bonus,
-            maksimal_bonus ?? null,
-            kategori_id ?? null,
-            minimal_berat ?? null,
-            cara_dapat,
-            batas_pemakaian_per_nasabah ?? null,
-            kuota_total ?? null,
-            anggaran_bonus ?? null,
-            cabang_id ?? null,
-            tanggal_mulai || null,
-            tanggal_selesai || null,
-            status_aktif,
+        const values = [
+            data.kode_voucher.trim(),
+            data.nama_voucher.trim(),
+            data.deskripsi || null,
+            data.jenis_bonus,
+            data.nilai_bonus,
+            data.maksimal_bonus ?? null,
+            data.kategori_id ?? null,
+            data.minimal_berat ?? null,
+            data.cara_dapat,
+            data.batas_pemakaian_per_nasabah ?? null,
+            data.kuota_total ?? null,
+            data.anggaran_bonus ?? null,
+            data.cabang_id ?? null,
+            data.tanggal_mulai || null,
+            data.tanggal_selesai || null,
+            data.status_aktif,
             Number(id)
-        ]);
+        ];
+
+        const result = await voucherModel.updateVoucher(values);
 
         if (result.rows.length === 0) {
             return res.status(404).json({
@@ -546,33 +322,7 @@ const updateVoucher = async (req, res) => {
             data: result.rows[0]
         });
     } catch (error) {
-        if (error.code === "23505") {
-            return res.status(409).json({
-                success: false,
-                message: "Kode voucher sudah digunakan."
-            });
-        }
-
-        if (error.code === "23503") {
-            return res.status(400).json({
-                success: false,
-                message: "Kategori atau cabang tidak ditemukan."
-            });
-        }
-
-        if (error.code === "23514" || error.code === "22P02") {
-            return res.status(400).json({
-                success: false,
-                message: "Data voucher tidak sesuai dengan ketentuan database."
-            });
-        }
-
-        console.error("Update Voucher Error:", error.message);
-
-        return res.status(500).json({
-            success: false,
-            message: "Gagal memperbarui voucher."
-        });
+        return handleVoucherError(res, error, "Memperbarui voucher");
     }
 };
 
@@ -612,7 +362,7 @@ const deleteVoucher = async (req, res) => {
     }
 };
 
-// GET: Mengambil katalog voucher yang dapat diklaim nasabah
+// GET: Mengambil katalog voucher nasabah
 const getKatalogVoucher = async (req, res) => {
     try {
         const nasabah = await voucherModel.getNasabahLogin(req.user.id_user);
@@ -677,20 +427,19 @@ const getVoucherSaya = async (req, res) => {
 
 // POST: Nasabah mengklaim voucher
 const klaimVoucher = async (req, res) => {
+    const { id } = req.params;
+
+    if (!isValidId(id)) {
+        return res.status(400).json({
+            success: false,
+            message: "ID voucher tidak valid."
+        });
+    }
+
     let client;
 
     try {
-        const { id } = req.params;
-
-        if (!isValidId(id)) {
-            return res.status(400).json({
-                success: false,
-                message: "ID voucher tidak valid."
-            });
-        }
-
         client = await voucherModel.connect();
-
         await voucherModel.begin(client);
 
         const nasabah = await voucherModel.getNasabahLogin(
@@ -813,13 +562,11 @@ const klaimVoucher = async (req, res) => {
             });
         }
 
-        const tanggalKedaluwarsa = voucher.tanggal_selesai || null;
-
         const result = await voucherModel.createVoucherClaim(
             client,
             Number(id),
             nasabah.id_nasabah,
-            tanggalKedaluwarsa
+            voucher.tanggal_selesai || null
         );
 
         await voucherModel.commit(client);
@@ -834,26 +581,7 @@ const klaimVoucher = async (req, res) => {
             await voucherModel.rollback(client).catch(() => {});
         }
 
-        if (error.code === "23503") {
-            return res.status(400).json({
-                success: false,
-                message: "Data voucher atau nasabah tidak valid."
-            });
-        }
-
-        if (error.code === "23514" || error.code === "22P02") {
-            return res.status(400).json({
-                success: false,
-                message: "Data klaim voucher tidak sesuai dengan ketentuan database."
-            });
-        }
-
-        console.error("Klaim Voucher Error:", error.message);
-
-        return res.status(500).json({
-            success: false,
-            message: "Gagal mengklaim voucher."
-        });
+        return handleVoucherError(res, error, "Mengklaim voucher");
     } finally {
         if (client) {
             client.release();

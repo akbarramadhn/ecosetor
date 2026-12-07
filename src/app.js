@@ -19,7 +19,7 @@ const hargaSampahRoutes = require("./routes/hargasampahroutes");
 const syaratSampahRoutes = require("./routes/syaratsampahroutes");
 const rekeningRoutes = require("./routes/rekeningroutes");
 const verifikasiRekeningRoutes = require("./routes/verifikasirekeningroutes");
-const voucherRoutes = require("./routes/voucherroutes");
+const transaksiRoutes = require("./routes/transaksiroutes");
 
 // Route utama
 app.get("/", (req, res) => {
@@ -52,8 +52,8 @@ app.use("/api/syarat-sampah", syaratSampahRoutes);
 app.use("/api/rekening", rekeningRoutes);
 app.use("/api/verifikasi-rekening", verifikasiRekeningRoutes);
 
-// API Voucher
-app.use("/api/voucher", voucherRoutes);
+// API Transaksi Setoran
+app.use("/api/transaksi", transaksiRoutes);
 
 // Penanganan endpoint yang tidak ditemukan
 app.use((req, res) => {

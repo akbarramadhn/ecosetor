@@ -7,6 +7,7 @@ const getNasabahLogin = async (userId, client = pool) => {
          WHERE user_id = $1`,
         [userId]
     );
+
     return result.rows[0] || null;
 };
 
@@ -17,6 +18,7 @@ const getAllVoucher = async (role, cabangId) => {
         LEFT JOIN kategori_sampah k ON v.kategori_id = k.id_kategori
         LEFT JOIN cabang c ON v.cabang_id = c.id_cabang
     `;
+
     const values = [];
 
     if (role === "pengurus") {
@@ -25,6 +27,7 @@ const getAllVoucher = async (role, cabangId) => {
     }
 
     query += " ORDER BY v.created_at DESC";
+
     return pool.query(query, values);
 };
 
@@ -36,6 +39,7 @@ const getVoucherById = async (id, role, cabangId) => {
         LEFT JOIN cabang c ON v.cabang_id = c.id_cabang
         WHERE v.id_voucher = $1
     `;
+
     const values = [id];
 
     if (role === "pengurus") {
@@ -116,7 +120,9 @@ const deleteVoucher = async (id) => pool.query(
 );
 
 const getKatalogVoucher = async (nasabahId, cabangId) => pool.query(
-    `SELECT v.*, k.nama_kategori,
+    `SELECT
+        v.*,
+        k.nama_kategori,
         CASE
             WHEN v.kuota_total IS NULL THEN NULL
             ELSE v.kuota_total - (
@@ -131,12 +137,69 @@ const getKatalogVoucher = async (nasabahId, cabangId) => pool.query(
             WHERE vn.voucher_id = v.id_voucher
               AND vn.nasabah_id = $1
               AND vn.status = 'aktif'
-        ) AS sudah_dimiliki
+        ) AS sudah_dimiliki,
+        CASE
+            WHEN v.cara_dapat = 'otomatis'
+                 AND v.minimal_berat IS NOT NULL
+            THEN COALESCE(progres.berat_terkumpul, 0)
+            ELSE NULL
+        END AS berat_terkumpul,
+        CASE
+            WHEN v.cara_dapat = 'otomatis'
+                 AND v.minimal_berat IS NOT NULL
+            THEN v.minimal_berat
+            ELSE NULL
+        END AS target_berat,
+        CASE
+            WHEN v.cara_dapat = 'otomatis'
+                 AND v.minimal_berat IS NOT NULL
+            THEN GREATEST(
+                v.minimal_berat - COALESCE(progres.berat_terkumpul, 0),
+                0
+            )
+            ELSE NULL
+        END AS sisa_berat,
+        CASE
+            WHEN v.cara_dapat = 'otomatis'
+                 AND v.minimal_berat IS NOT NULL
+            THEN LEAST(
+                ROUND(
+                    COALESCE(progres.berat_terkumpul, 0)
+                    / NULLIF(v.minimal_berat, 0) * 100,
+                    2
+                ),
+                100
+            )
+            ELSE NULL
+        END AS progress_persen
      FROM voucher v
      LEFT JOIN kategori_sampah k
         ON v.kategori_id = k.id_kategori
+     LEFT JOIN LATERAL (
+        SELECT COALESCE(SUM(ds.berat), 0) AS berat_terkumpul
+        FROM transaksi t
+        JOIN detail_setoran ds
+            ON ds.transaksi_id = t.id_transaksi
+        JOIN jenis_sampah js
+            ON js.id_jenis_sampah = ds.jenis_sampah_id
+        WHERE t.nasabah_id = $1
+          AND t.jenis_transaksi = 'setoran'
+          AND t.status = 'berhasil'
+          AND t.tanggal_transaksi >= DATE_TRUNC('month', CURRENT_DATE)
+          AND t.tanggal_transaksi < DATE_TRUNC('month', CURRENT_DATE) + INTERVAL '1 month'
+          AND (
+                v.kategori_id IS NULL
+                OR js.kategori_id = v.kategori_id
+          )
+     ) progres ON TRUE
      WHERE v.status_aktif = TRUE
-       AND v.cara_dapat = 'klaim'
+       AND (
+            v.cara_dapat = 'klaim'
+            OR (
+                v.cara_dapat = 'otomatis'
+                AND v.minimal_berat IS NOT NULL
+            )
+       )
        AND (v.tanggal_mulai IS NULL OR v.tanggal_mulai <= CURRENT_DATE)
        AND (v.tanggal_selesai IS NULL OR v.tanggal_selesai >= CURRENT_DATE)
        AND (v.cabang_id IS NULL OR v.cabang_id = $2)
