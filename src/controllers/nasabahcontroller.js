@@ -115,8 +115,8 @@ const createNasabah = async (req, res) => {
                 cabangId
             },
             async () => {
-                const temporaryPassword = crypto.randomBytes(9).toString("base64url");
-                const passwordHash = await bcrypt.hash(temporaryPassword, 10);
+                const initialPassword = crypto.randomBytes(32).toString("hex");
+                const passwordHash = await bcrypt.hash(initialPassword, 10);
 
                 const activationToken = crypto.randomBytes(32).toString("hex");
 
@@ -126,7 +126,6 @@ const createNasabah = async (req, res) => {
                     .digest("hex");
 
                 return {
-                    temporaryPassword,
                     passwordHash,
                     activationToken,
                     tokenHash
@@ -161,9 +160,8 @@ const createNasabah = async (req, res) => {
             },
             activation: {
                 token: result.credentials.activationToken,
-                expires_in: "24 jam"
-            },
-            temporary_password: result.credentials.temporaryPassword
+                expires_in: "3 hari"
+            }
         });
     } catch (error) {
         console.error("Gagal mendaftarkan nasabah:", error.message);

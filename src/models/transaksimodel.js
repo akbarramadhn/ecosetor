@@ -177,7 +177,8 @@ const terbitkanVoucherOtomatis = async (
     client,
     nasabahId,
     cabangId,
-    tanggalTransaksi
+    tanggalTransaksi,
+    transaksiPencapaianId
 ) => {
     const voucherResult = await client.query(
         `SELECT *
@@ -195,26 +196,17 @@ const terbitkanVoucherOtomatis = async (
     const voucherDiterbitkan = [];
 
     for (const voucher of voucherResult.rows) {
-        const targetBerat = Number(voucher.minimal_berat || 0);
+        const targetBerat = voucher.minimal_berat === null
+            ? null
+            : Number(voucher.minimal_berat);
 
-        if (targetBerat <= 0) {
-            continue;
-        }
+        // Voucher tanpa target berat merupakan voucher Setoran Pertama.
+        const voucherSetoranPertama = targetBerat === null;
 
-        // Satu voucher otomatis hanya diterbitkan sekali
-        // kepada nasabah yang sama dalam satu bulan kalender.
-        const sudahDiterbitkanBulanIni = await client.query(
-            `SELECT 1
-             FROM voucher_nasabah
-             WHERE voucher_id = $1
-               AND nasabah_id = $2
-               AND tanggal_klaim >= DATE_TRUNC('month', $3::DATE)
-               AND tanggal_klaim < DATE_TRUNC('month', $3::DATE) + INTERVAL '1 month'
-             LIMIT 1`,
-            [voucher.id_voucher, nasabahId, tanggalTransaksi]
-        );
-
-        if (sudahDiterbitkanBulanIni.rows.length > 0) {
+        if (
+            !voucherSetoranPertama &&
+            (!Number.isFinite(targetBerat) || targetBerat <= 0)
+        ) {
             continue;
         }
 
@@ -229,7 +221,8 @@ const terbitkanVoucherOtomatis = async (
 
         if (
             voucher.batas_pemakaian_per_nasabah !== null &&
-            Number(jumlahNasabah.rows[0].total) >= Number(voucher.batas_pemakaian_per_nasabah)
+            Number(jumlahNasabah.rows[0].total) >=
+                Number(voucher.batas_pemakaian_per_nasabah)
         ) {
             continue;
         }
@@ -244,60 +237,118 @@ const terbitkanVoucherOtomatis = async (
 
         if (
             voucher.kuota_total !== null &&
-            Number(jumlahDiterbitkan.rows[0].total) >= Number(voucher.kuota_total)
+            Number(jumlahDiterbitkan.rows[0].total) >=
+                Number(voucher.kuota_total)
         ) {
             continue;
         }
 
-        // Menghitung akumulasi berat setoran berhasil
-        // dalam bulan kalender berjalan.
-        const akumulasiResult = await client.query(
-            `SELECT COALESCE(SUM(ds.berat), 0) AS total_berat
-             FROM detail_setoran ds
-             JOIN transaksi t
-                ON ds.transaksi_id = t.id_transaksi
-             JOIN jenis_sampah js
-                ON ds.jenis_sampah_id = js.id_jenis_sampah
-             WHERE t.nasabah_id = $1
-               AND t.jenis_transaksi = 'setoran'
-               AND t.status = 'berhasil'
-               AND t.tanggal_transaksi >= DATE_TRUNC('month', $2::DATE)
-               AND t.tanggal_transaksi < DATE_TRUNC('month', $2::DATE) + INTERVAL '1 month'
-               AND ($3::INTEGER IS NULL OR js.kategori_id = $3)`,
-            [nasabahId, tanggalTransaksi, voucher.kategori_id]
-        );
+        let totalBeratBulanIni = null;
 
-        const totalBeratBulanIni = Number(akumulasiResult.rows[0].total_berat);
+        if (voucherSetoranPertama) {
+            // Setoran pertama hanya diberikan jika tidak ada setoran berhasil
+            // sebelum transaksi pencapaian saat ini.
+            const setoranSebelumnya = await client.query(
+                `SELECT COUNT(*) AS total
+                 FROM transaksi
+                 WHERE nasabah_id = $1
+                   AND jenis_transaksi = 'setoran'
+                   AND status = 'berhasil'
+                   AND id_transaksi <> $2`,
+                [nasabahId, transaksiPencapaianId]
+            );
 
-        if (totalBeratBulanIni < targetBerat) {
-            continue;
+            if (Number(setoranSebelumnya.rows[0].total) > 0) {
+                continue;
+            }
+        } else {
+            // Satu voucher target berat hanya diterbitkan sekali
+            // kepada nasabah yang sama dalam satu bulan kalender.
+            const sudahDiterbitkanBulanIni = await client.query(
+                `SELECT 1
+                 FROM voucher_nasabah
+                 WHERE voucher_id = $1
+                   AND nasabah_id = $2
+                   AND tanggal_klaim >= DATE_TRUNC('month', $3::DATE)
+                   AND tanggal_klaim <
+                       DATE_TRUNC('month', $3::DATE) + INTERVAL '1 month'
+                 LIMIT 1`,
+                [voucher.id_voucher, nasabahId, tanggalTransaksi]
+            );
+
+            if (sudahDiterbitkanBulanIni.rows.length > 0) {
+                continue;
+            }
+
+            // Menghitung akumulasi berat setoran berhasil
+            // dalam bulan kalender berjalan, termasuk transaksi saat ini.
+            const akumulasiResult = await client.query(
+                `SELECT COALESCE(SUM(ds.berat), 0) AS total_berat
+                 FROM detail_setoran ds
+                 JOIN transaksi t
+                    ON ds.transaksi_id = t.id_transaksi
+                 JOIN jenis_sampah js
+                    ON ds.jenis_sampah_id = js.id_jenis_sampah
+                 WHERE t.nasabah_id = $1
+                   AND t.jenis_transaksi = 'setoran'
+                   AND t.status = 'berhasil'
+                   AND t.tanggal_transaksi >= DATE_TRUNC('month', $2::DATE)
+                   AND t.tanggal_transaksi <
+                       DATE_TRUNC('month', $2::DATE) + INTERVAL '1 month'
+                   AND ($3::INTEGER IS NULL OR js.kategori_id = $3)`,
+                [nasabahId, tanggalTransaksi, voucher.kategori_id]
+            );
+
+            totalBeratBulanIni = Number(akumulasiResult.rows[0].total_berat);
+
+            if (totalBeratBulanIni < targetBerat) {
+                continue;
+            }
         }
 
-        // Masa berlaku voucher adalah 30 hari sejak diterbitkan.
-        const tanggalKedaluwarsaResult = await client.query(
-            `SELECT (CURRENT_TIMESTAMP + INTERVAL '30 days')::DATE AS tanggal_kedaluwarsa`
+        // Memperbarui voucher aktif sebelumnya untuk definisi voucher yang sama.
+        // Voucher kedaluwarsa ditandai kedaluwarsa, voucher aktif lainnya dibatalkan.
+        await client.query(
+            `UPDATE voucher_nasabah
+             SET status = CASE
+                WHEN tanggal_kedaluwarsa < $3::DATE
+                    THEN 'kedaluwarsa'::status_voucher_nasabah
+                ELSE 'dibatalkan'::status_voucher_nasabah
+             END
+             WHERE voucher_id = $1
+               AND nasabah_id = $2
+               AND status = 'aktif'`,
+            [voucher.id_voucher, nasabahId, tanggalTransaksi]
         );
 
-        // Voucher diterbitkan dengan status aktif.
-        // Bonus belum ditambahkan ke saldo nasabah.
+        // Masa berlaku voucher adalah 30 hari sejak tanggal transaksi pencapaian.
+        const tanggalKedaluwarsaResult = await client.query(
+            `SELECT ($1::DATE + INTERVAL '30 days')::DATE AS tanggal_kedaluwarsa`,
+            [tanggalTransaksi]
+        );
+
+        // Voucher diterbitkan dengan status aktif dan belum menambah saldo.
         const voucherNasabahResult = await client.query(
             `INSERT INTO voucher_nasabah (
                 voucher_id,
                 nasabah_id,
                 tanggal_kedaluwarsa,
-                status
-             )
-             VALUES ($1, $2, $3, 'aktif')
+                status,
+                transaksi_pencapaian_id
+            )
+             VALUES ($1, $2, $3, 'aktif', $4)
              RETURNING id_voucher_nasabah,
                        voucher_id,
                        nasabah_id,
                        tanggal_klaim,
                        tanggal_kedaluwarsa,
-                       status`,
+                       status,
+                       transaksi_pencapaian_id`,
             [
                 voucher.id_voucher,
                 nasabahId,
-                tanggalKedaluwarsaResult.rows[0].tanggal_kedaluwarsa
+                tanggalKedaluwarsaResult.rows[0].tanggal_kedaluwarsa,
+                transaksiPencapaianId
             ]
         );
 
@@ -538,12 +589,16 @@ const createTransaksi = async (data) => {
             }
 
             // Memeriksa kuota voucher.
+            // Penggunaan dari transaksi yang sudah dibatalkan tidak dihitung.
             const pemakaianResult = await client.query(
                 `SELECT COUNT(*) AS total
                  FROM penggunaan_voucher pv
                  JOIN voucher_nasabah vn
                     ON pv.voucher_nasabah_id = vn.id_voucher_nasabah
-                 WHERE vn.voucher_id = $1`,
+                 JOIN transaksi t
+                    ON pv.transaksi_id = t.id_transaksi
+                 WHERE vn.voucher_id = $1
+                   AND t.status <> 'ditolak'`,
                 [voucher.id_voucher]
             );
 
@@ -635,13 +690,13 @@ const createTransaksi = async (data) => {
             );
         }
 
-        // Menerbitkan voucher otomatis berdasarkan akumulasi
-        // setoran berhasil dalam bulan berjalan.
+        // Menerbitkan voucher otomatis berdasarkan syarat voucher.
         const vouchersDiterbitkan = await terbitkanVoucherOtomatis(
             client,
             nasabah_id,
             nasabah.cabang_id,
-            transaksi.tanggal_transaksi
+            transaksi.tanggal_transaksi,
+            transaksi.id_transaksi
         );
 
         // Mencatat penggunaan voucher yang dipilih.
@@ -874,6 +929,33 @@ const cancelTransaksi = async (id, userId, cabangId, catatan) => {
             throw new Error("TRANSAKSI_SUDAH_DIBATALKAN");
         }
 
+        // Memeriksa voucher yang diterbitkan dari transaksi ini.
+        // Pembatalan ditolak jika salah satu voucher tersebut sudah digunakan
+        // pada transaksi lain agar bonus transaksi berikutnya tidak menjadi
+        // tidak valid setelah transaksi pencapaiannya dibatalkan.
+        const voucherTerbitResult = await client.query(
+            `SELECT
+                vn.id_voucher_nasabah,
+                vn.status,
+                pv.transaksi_id AS transaksi_penggunaan_id
+             FROM voucher_nasabah vn
+             LEFT JOIN penggunaan_voucher pv
+                ON pv.voucher_nasabah_id = vn.id_voucher_nasabah
+             WHERE vn.transaksi_pencapaian_id = $1
+             FOR UPDATE OF vn`,
+            [id]
+        );
+
+        const voucherSudahDigunakan = voucherTerbitResult.rows.some(
+            (voucher) =>
+                voucher.transaksi_penggunaan_id !== null &&
+                Number(voucher.transaksi_penggunaan_id) !== Number(id)
+        );
+
+        if (voucherSudahDigunakan) {
+            throw new Error("VOUCHER_HASIL_TRANSAKSI_SUDAH_DIGUNAKAN");
+        }
+
         // Mengunci data nasabah.
         await client.query(
             `SELECT id_nasabah
@@ -955,7 +1037,7 @@ const cancelTransaksi = async (id, userId, cabangId, catatan) => {
         if (voucherResult.rows.length > 0) {
             const penggunaan = voucherResult.rows[0];
 
-            // Voucher kembali aktif jika belum kedaluwarsa.
+            // Voucher yang digunakan dikembalikan sesuai masa berlakunya.
             await client.query(
                 `UPDATE voucher_nasabah
                  SET status = CASE
@@ -967,7 +1049,7 @@ const cancelTransaksi = async (id, userId, cabangId, catatan) => {
                 [penggunaan.voucher_nasabah_id]
             );
 
-            // Mengembalikan anggaran bonus.
+            // Mengembalikan anggaran bonus voucher.
             await client.query(
                 `UPDATE voucher
                  SET total_bonus_terpakai = GREATEST(
@@ -981,6 +1063,20 @@ const cancelTransaksi = async (id, userId, cabangId, catatan) => {
                 ]
             );
         }
+
+        // Voucher yang diterbitkan oleh transaksi yang dibatalkan
+        // tidak lagi dapat digunakan. Voucher kedaluwarsa tetap kedaluwarsa.
+        await client.query(
+            `UPDATE voucher_nasabah
+             SET status = CASE
+                WHEN tanggal_kedaluwarsa < CURRENT_DATE
+                    THEN 'kedaluwarsa'::status_voucher_nasabah
+                ELSE 'dibatalkan'::status_voucher_nasabah
+             END
+             WHERE transaksi_pencapaian_id = $1
+               AND status = 'aktif'`,
+            [id]
+        );
 
         // Mengubah status transaksi.
         const result = await client.query(

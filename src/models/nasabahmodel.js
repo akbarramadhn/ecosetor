@@ -150,7 +150,7 @@ const create = async (data, generateCredentials) => {
                 token_hash,
                 expires_at
             )
-            VALUES ($1, $2, NOW() + INTERVAL '24 hours')`,
+            VALUES ($1, $2, NOW() + INTERVAL '3 days')`,
             [userId, credentials.tokenHash]
         );
 
