@@ -10,7 +10,7 @@ const {
 } = require("../controllers/penguruscontroller");
 
 const authenticateToken = require("../middleware/authmiddleware");
-const authorizeRole = require("../middleware/roleMiddleware");
+const authorizeRole = require("../middleware/rolemiddleware");
 
 // GET seluruh data pengurus
 router.get(

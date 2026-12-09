@@ -13,7 +13,7 @@ const {
 } = require("../controllers/vouchercontroller");
 
 const authMiddleware = require("../middleware/authmiddleware");
-const authorizeRole = require("../middleware/roleMiddleware");
+const authorizeRole = require("../middleware/rolemiddleware");
 
 router.use(authMiddleware);
 

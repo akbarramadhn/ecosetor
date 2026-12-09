@@ -82,27 +82,31 @@ app.use((req, res) => {
     });
 });
 
-// Penanganan error upload.
+// Penanganan error.
 app.use((error, req, res, next) => {
+    console.error("Server Error:", error);
+
     if (error && error.name === "MulterError") {
         return res.status(400).json({
             success: false,
-            message: error.message
+            message: error.code === "LIMIT_FILE_SIZE"
+                ? "Ukuran file maksimal 5 MB."
+                : error.message
         });
     }
 
-    if (error && error.message === "Format file harus JPG, PNG, atau PDF.") {
-        return res.status(400).json({
-            success: false,
-            message: error.message
-        });
-    }
+    const statusCode =
+        Number.isInteger(error.status) &&
+        error.status >= 400 &&
+        error.status < 500
+            ? error.status
+            : 500;
 
-    console.error("Server Error:", error);
-
-    return res.status(500).json({
+    return res.status(statusCode).json({
         success: false,
-        message: "Terjadi kesalahan pada server."
+        message: statusCode < 500
+            ? error.message
+            : "Terjadi kesalahan pada server."
     });
 });
 

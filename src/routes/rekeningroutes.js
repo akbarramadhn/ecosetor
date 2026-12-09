@@ -10,7 +10,7 @@ const {
 } = require("../controllers/rekeningcontroller");
 
 const authenticateToken = require("../middleware/authmiddleware");
-const authorizeRole = require("../middleware/roleMiddleware");
+const authorizeRole = require("../middleware/rolemiddleware");
 
 router.use(authenticateToken);
 

@@ -10,7 +10,7 @@ const {
 } = require("../controllers/kategorisampahcontroller");
 
 const authMiddleware = require("../middleware/authmiddleware");
-const authorizeRole = require("../middleware/roleMiddleware");
+const authorizeRole = require("../middleware/rolemiddleware");
 
 router.use(authMiddleware);
 router.use(authorizeRole("admin_pusat"));

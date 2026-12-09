@@ -10,7 +10,7 @@ const {
 } = require("../controllers/cabangcontroller");
 
 const authMiddleware = require("../middleware/authmiddleware");
-const authorizeRole = require("../middleware/roleMiddleware");
+const authorizeRole = require("../middleware/rolemiddleware");
 
 // Middleware autentikasi dan otorisasi
 router.use(authMiddleware);
