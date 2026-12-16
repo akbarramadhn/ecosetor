@@ -6,9 +6,22 @@ const isValidId = (id) =>
 // GET seluruh transaksi setoran
 const getAllTransaksi = async (req, res) => {
     try {
-        const cabangId = req.user.cabang_id;
+        const isAdminPusat = req.user.role === "admin_pusat";
+        let cabangId = req.user.cabang_id;
 
-        if (!cabangId) {
+        if (isAdminPusat) {
+            if (req.query.cabang_id !== undefined && req.query.cabang_id !== "") {
+                if (!isValidId(req.query.cabang_id)) {
+                    return res.status(400).json({
+                        success: false,
+                        message: "ID cabang tidak valid."
+                    });
+                }
+                cabangId = Number(req.query.cabang_id);
+            } else {
+                cabangId = null;
+            }
+        } else if (!cabangId) {
             return res.status(400).json({
                 success: false,
                 message: "ID cabang tidak ditemukan pada akun pengurus."

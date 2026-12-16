@@ -47,7 +47,9 @@ const getRiwayatSaldo = async (userId, limit = 20, offset = 0) => {
     if (!nasabahId) return null;
     const result = await pool.query(
         `SELECT m.id_mutasi, m.transaksi_id, t.nomor_transaksi,
-                t.jenis_transaksi, m.jenis_mutasi, m.nominal,
+                t.jenis_transaksi, t.status AS status_transaksi,
+                t.total_berat, t.total_nilai_sampah, t.total_bonus,
+                m.jenis_mutasi, m.nominal,
                 m.saldo_sebelum, m.saldo_sesudah, m.keterangan,
                 m.tanggal_mutasi
          FROM mutasi_saldo m
@@ -63,7 +65,9 @@ const getRiwayatSaldo = async (userId, limit = 20, offset = 0) => {
 const getDetailMutasi = async (userId, id) => {
     const result = await pool.query(
         `SELECT m.id_mutasi, m.transaksi_id, t.nomor_transaksi,
-                t.jenis_transaksi, m.jenis_mutasi, m.nominal,
+                t.jenis_transaksi, t.status AS status_transaksi,
+                t.total_berat, t.total_nilai_sampah, t.total_bonus,
+                m.jenis_mutasi, m.nominal,
                 m.saldo_sebelum, m.saldo_sesudah, m.keterangan,
                 m.tanggal_mutasi
          FROM mutasi_saldo m
