@@ -1,6 +1,6 @@
 const pool = require("../config/db");
 
-// GET seluruh nasabah berdasarkan cabang pengurus
+// GET seluruh nasabah berdasarkan cabang pengurus (beserta saldo & voucher aktif)
 const getAll = async (cabangId) => {
     const result = await pool.query(
         `SELECT
@@ -13,9 +13,59 @@ const getAll = async (cabangId) => {
             n.alamat,
             n.nomor_hp,
             n.tanggal_bergabung,
-            u.status
+            u.status,
+            COALESCE(ms.saldo, 0) AS saldo,
+            COALESCE(tt.saldo_tertahan, 0) AS saldo_tertahan,
+            COALESCE(va.vouchers_aktif, '[]'::json) AS vouchers_aktif
         FROM nasabah n
         JOIN users u ON n.user_id = u.id_user
+        LEFT JOIN (
+            SELECT
+                nasabah_id,
+                SUM(CASE WHEN jenis_mutasi = 'masuk' THEN nominal ELSE -nominal END) AS saldo
+            FROM mutasi_saldo
+            GROUP BY nasabah_id
+        ) ms ON ms.nasabah_id = n.id_nasabah
+        LEFT JOIN (
+            SELECT
+                nasabah_id,
+                SUM(nominal) AS saldo_tertahan
+            FROM transaksi
+            WHERE jenis_transaksi = 'tarik_tunai' AND status = 'diajukan'
+            GROUP BY nasabah_id
+        ) tt ON tt.nasabah_id = n.id_nasabah
+        LEFT JOIN (
+            SELECT
+                vn.nasabah_id,
+                json_agg(
+                    json_build_object(
+                        'id_voucher_nasabah', vn.id_voucher_nasabah,
+                        'voucher_id', v.id_voucher,
+                        'kode_voucher', v.kode_voucher,
+                        'nama_voucher', v.nama_voucher,
+                        'deskripsi', v.deskripsi,
+                        'cara_dapat', v.cara_dapat,
+                        'jenis_bonus', v.jenis_bonus,
+                        'nilai_bonus', v.nilai_bonus,
+                        'maksimal_bonus', v.maksimal_bonus,
+                        'minimal_berat', v.minimal_berat,
+                        'kategori_id', v.kategori_id,
+                        'nama_kategori', ks.nama_kategori,
+                        'tanggal_kedaluwarsa', vn.tanggal_kedaluwarsa
+                    )
+                    ORDER BY vn.tanggal_kedaluwarsa ASC
+                ) AS vouchers_aktif
+            FROM voucher_nasabah vn
+            JOIN voucher v ON vn.voucher_id = v.id_voucher
+            LEFT JOIN kategori_sampah ks ON v.kategori_id = ks.id_kategori
+            WHERE vn.status = 'aktif'
+              AND v.status_aktif = TRUE
+              AND (v.cabang_id IS NULL OR v.cabang_id = $1)
+              AND (vn.tanggal_kedaluwarsa IS NULL OR vn.tanggal_kedaluwarsa >= CURRENT_DATE)
+              AND (v.tanggal_mulai IS NULL OR v.tanggal_mulai <= CURRENT_DATE)
+              AND (v.tanggal_selesai IS NULL OR v.tanggal_selesai >= CURRENT_DATE)
+            GROUP BY vn.nasabah_id
+        ) va ON va.nasabah_id = n.id_nasabah
         WHERE n.cabang_id = $1
         ORDER BY n.id_nasabah ASC`,
         [cabangId]

@@ -13,12 +13,12 @@ const authMiddleware = require("../middleware/authmiddleware");
 const authorizeRole = require("../middleware/rolemiddleware");
 
 router.use(authMiddleware);
-router.use(authorizeRole("admin_pusat"));
 
-router.get("/", getAllKategori);
-router.get("/:id", getKategoriById);
-router.post("/", createKategori);
-router.put("/:id", updateKategori);
-router.delete("/:id", deleteKategori);
+router.get("/", authorizeRole("admin_pusat", "pengurus", "nasabah"), getAllKategori);
+router.get("/:id", authorizeRole("admin_pusat", "pengurus", "nasabah"), getKategoriById);
+
+router.post("/", authorizeRole("admin_pusat"), createKategori);
+router.put("/:id", authorizeRole("admin_pusat"), updateKategori);
+router.delete("/:id", authorizeRole("admin_pusat"), deleteKategori);
 
 module.exports = router;

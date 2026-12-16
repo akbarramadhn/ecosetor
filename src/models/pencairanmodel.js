@@ -726,26 +726,32 @@ const daftarTransaksi = async ({ userId, role, cabangId, jenis, id }) => {
   }
 
   const result = await pool.query(
-    `SELECT t.*,
-                n.nomor_nasabah,
-                u.nama_lengkap AS nama_nasabah,
-                c.nama_cabang,
-                r.jenis_rekening,
-                r.nama_bank_ewallet,
-                r.nomor_rekening,
-                r.nama_pemilik,
-                b.file_bukti,
-                b.tanggal_upload AS bukti_diunggah_pada
-         FROM transaksi t
-         JOIN nasabah n ON n.id_nasabah = t.nasabah_id
-         JOIN users u ON u.id_user = n.user_id
-         JOIN cabang c ON c.id_cabang = n.cabang_id
-         LEFT JOIN rekening_nasabah r ON r.id_rekening = t.rekening_id
-         LEFT JOIN bukti_pencairan b ON b.transaksi_id = t.id_transaksi
-         WHERE ${where}
-         ORDER BY t.created_at DESC`,
-    values,
-  );
+      `SELECT t.*,
+                  n.nomor_nasabah,
+                  u.nama_lengkap AS nama_nasabah,
+                  c.nama_cabang,
+                  r.jenis_rekening,
+                  r.nama_bank_ewallet,
+                  r.nomor_rekening,
+                  r.nama_pemilik,
+                  b.file_bukti,
+                  b.tanggal_upload AS bukti_diunggah_pada,
+                  EXISTS (
+                    SELECT 1
+                    FROM riwayat_status_transaksi rst
+                    WHERE rst.transaksi_id = t.id_transaksi
+                      AND rst.catatan LIKE 'VERIFIKASI_ADMIN_TARIK_TUNAI:%'
+                  ) AS terverifikasi_admin
+          FROM transaksi t
+          JOIN nasabah n ON n.id_nasabah = t.nasabah_id
+          JOIN users u ON u.id_user = n.user_id
+          JOIN cabang c ON c.id_cabang = n.cabang_id
+          LEFT JOIN rekening_nasabah r ON r.id_rekening = t.rekening_id
+          LEFT JOIN bukti_pencairan b ON b.transaksi_id = t.id_transaksi
+          WHERE ${where}
+          ORDER BY t.created_at DESC`,
+      values,
+    );
 
   return id ? result.rows[0] || null : result.rows;
 };
