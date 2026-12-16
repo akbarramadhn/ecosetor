@@ -12,15 +12,16 @@ const {
 const authMiddleware = require("../middleware/authmiddleware");
 const authorizeRole = require("../middleware/rolemiddleware");
 
-// Middleware autentikasi dan otorisasi
-router.use(authMiddleware);
-router.use(authorizeRole("admin_pusat"));
 
 // GET seluruh cabang
 router.get("/", getAllCabang);
 
 // GET cabang berdasarkan ID
 router.get("/:id", getCabangById);
+
+// Middleware autentikasi dan otorisasi
+router.use(authMiddleware);
+router.use(authorizeRole("admin_pusat"));
 
 // POST menambahkan cabang
 router.post("/", createCabang);

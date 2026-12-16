@@ -11,6 +11,10 @@ router.use(authenticateToken);
 router.post("/", authorizeRole("nasabah"), controller.buatTarikTunai);
 router.get("/", authorizeRole("nasabah"), controller.daftar("tarik_tunai"));
 
+// Endpoint khusus pengurus.
+router.get("/pengurus", authorizeRole("pengurus"), controller.daftar("tarik_tunai"));
+router.get("/pengurus/:id", authorizeRole("pengurus"), controller.daftar("tarik_tunai"));
+
 // Endpoint khusus admin pusat.
 router.get("/admin", authorizeRole("admin_pusat"), controller.daftar("tarik_tunai"));
 router.get("/admin/:id", authorizeRole("admin_pusat"), controller.daftar("tarik_tunai"));

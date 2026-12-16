@@ -141,19 +141,18 @@ const create = async (client, data) => {
 };
 
 // Memperbarui status rekening setelah verifikasi
-const updateRekeningStatus = async (client, status, rekeningId) => {
+const updateRekeningStatus = async (client, status, rekening_id) => {
   return await client.query(
     `UPDATE rekening_nasabah
-    SET
-      status_verifikasi = $1,
-      dapat_digunakan_mulai = CASE
-        WHEN $1 = 'terverifikasi'
-        THEN CURRENT_DATE + INTERVAL '1 day'
-        ELSE NULL
-      END
-    WHERE id_rekening = $2
-    RETURNING *`,
-    [status, rekeningId]
+     SET
+       status_verifikasi = $1::status_verifikasi,
+       dapat_digunakan_mulai = CASE
+         WHEN $1::status_verifikasi = 'terverifikasi' THEN NOW()
+         ELSE NULL
+       END
+     WHERE id_rekening = $2
+     RETURNING *`,
+    [status, rekening_id]
   );
 };
 
